@@ -14,6 +14,26 @@ export interface Boat {
     classes: string[];
     latest_position: Position | null;
     track: Position[];
+    standing?: Standing;
+}
+
+export interface Standing {
+    className: string;
+    rank: number;
+    remainingNm?: number;
+    sailedNm?: number;
+    dayRunNm?: number;
+    recentVmgKn?: number;
+}
+
+const decimal = new Intl.NumberFormat('en', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+export function standingLines(s: Standing): string[] {
+    const lines = [`#${s.rank} · ${s.className}`];
+    if (s.remainingNm !== undefined) lines.push(`${decimal.format(s.remainingNm)} nm to finish`);
+    if (s.sailedNm !== undefined) lines.push(`${decimal.format(s.sailedNm)} nm sailed`);
+    if (s.dayRunNm !== undefined) lines.push(`${decimal.format(s.dayRunNm)} nm in the last 24h`);
+    if (s.recentVmgKn !== undefined) lines.push(`${decimal.format(s.recentVmgKn)} kn recent VMG toward finish`);
+    return lines;
 }
 
 export interface Race {
@@ -22,6 +42,7 @@ export interface Race {
     fetched_at: string;
     competitors: Boat[];
     reference_boats: Boat[];
+    standingsUnavailable?: boolean;
 }
 
 export function validateRace(value: unknown): Race {
@@ -71,8 +92,10 @@ export function escapeHtml(text: string): string {
 export function navigation(boat: Boat): { bearing: number; speed: number; hours: number } | null {
     const end = boat.latest_position;
     if (!end) return null;
-    const start = [...boat.track].reverse().find(p => p.timestamp < end.timestamp &&
-        (p.latitude !== end.latitude || p.longitude !== end.longitude));
+    let start: Position | undefined;
+    for (let i = boat.track.length - 1; i >= 0; i--) {
+        if (boat.track[i].timestamp < end.timestamp) { start = boat.track[i]; break; }
+    }
     if (!start) return null;
     const radians = (degrees: number) => degrees * Math.PI / 180;
     const lat1 = radians(start.latitude), lat2 = radians(end.latitude);
@@ -83,6 +106,29 @@ export function navigation(boat: Boat): { bearing: number; speed: number; hours:
     const bearing = (Math.atan2(Math.sin(dLon) * Math.cos(lat2),
         Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon)) * 180 / Math.PI + 360) % 360;
     return { bearing, speed: distanceNM / hours, hours };
+}
+
+/** Continue the last measured leg for up to one reporting interval. */
+export function projectedFix(boat: Boat, time: number, motion: ReturnType<typeof navigation>): Position | null {
+    const fix = boat.latest_position;
+    if (!fix || boat.status !== 'RACING' || !motion || motion.speed <= 0 || motion.hours > 8) return null;
+    const hours = (time - Date.parse(fix.timestamp)) / 3600000;
+    if (!Number.isFinite(hours) || hours <= 0) return null;
+
+    const rad = Math.PI / 180;
+    const arc = motion.speed * hours / 3440.065;
+    const heading = motion.bearing * rad;
+    const lat = fix.latitude * rad;
+    // A rhumb line keeps the measured compass course constant across the forecast.
+    const deltaLat = arc * Math.cos(heading);
+    const targetLat = lat + deltaLat;
+    if (Math.abs(targetLat) >= Math.PI / 2 || Math.abs(lat) >= Math.PI / 2) return null;
+    const deltaMercator = Math.asinh(Math.tan(targetLat)) - Math.asinh(Math.tan(lat));
+    const scale = Math.abs(deltaMercator) > 1e-12 ? deltaLat / deltaMercator : Math.cos(lat);
+    const deltaLon = arc * Math.sin(heading) / scale;
+    const longitude = fix.longitude + deltaLon / rad;
+    return { timestamp: new Date(time).toISOString(), latitude: targetLat / rad,
+        longitude: ((longitude + 180) % 360 + 360) % 360 - 180 };
 }
 
 export function splitTrack(points: Position[]): [number, number][][] {

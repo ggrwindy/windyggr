@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { raceFixture } from './fixtures.mjs';
-import { validateRace, splitTrack, navigation, ageLabel, escapeHtml, colorFor } from '../src/race.ts';
+import { validateRace, splitTrack, projectedFix, navigation, ageLabel, escapeHtml, colorFor } from '../src/race.ts';
 
 test('validates real tracker data and rejects broken data', () => {
     const race = raceFixture();
@@ -37,4 +37,22 @@ test('upstream strings cannot become popup or icon markup', () => {
     assert.equal(colorFor({ tracker_id: '1', color: '#FF3300' }), '#FF3300');
     assert.match(colorFor({ tracker_id: '1', color: 'red;transform:scale(100)' }), /^hsl\(/);
     assert.equal(ageLabel('2026-10-21T00:00:00Z', Date.parse('2026-10-21T04:00:00Z')), '4h 0m ago');
+});
+
+test('forecast time extends only a moving racing boat to the selected time after its fix', () => {
+    const a = { latitude: 0, longitude: 179.4, timestamp: '2026-10-21T00:00:00Z' };
+    const b = { latitude: 0, longitude: 179.8, timestamp: '2026-10-21T04:00:00Z' };
+    const boat = { track: [a, b], latest_position: b, status: 'RACING' };
+    const time = Date.parse(b.timestamp);
+    const estimate = hours => projectedFix(boat, time + hours * 3600000, navigation(boat));
+    assert.ok(Math.abs(estimate(4).longitude + 179.8) < 1e-8);
+    assert.equal(splitTrack([b, estimate(4)]).length, 2);
+    assert.ok(Math.abs(estimate(120).longitude + 168.2) < 1e-8);
+    assert.equal(estimate(120).timestamp, new Date(time + 120 * 3600000).toISOString());
+    for (const hours of [-1, 0, NaN]) assert.equal(estimate(hours), null);
+    boat.status = 'RETIRED';
+    assert.equal(estimate(1), null);
+    boat.status = 'RACING';
+    boat.track = [a, { ...b, timestamp: '2026-10-21T03:00:00Z' }, b];
+    assert.equal(estimate(1), null);
 });

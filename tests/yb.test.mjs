@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { setup, binary as buffer, expected } from './fixtures.mjs';
+import { setup, binary as buffer, expected, standings } from './fixtures.mjs';
 import { decodePositions, normalizeYb, fetchYbRace, YB_ENDPOINTS } from '../src/yb.ts';
 
 test('every real tracker fix and boat matches the reference fixture', () => {
@@ -50,14 +50,23 @@ test('truncated, unknown, duplicate and invalid binary records fail clearly', ()
     assert.throws(() => normalizeYb(setup, new Map([[9999, []]])), /unknown teams/);
 });
 
-test('direct acquisition uses only two credential-free CORS GETs and propagates errors', async () => {
+test('direct acquisition uses three credential-free CORS GETs and propagates errors', async () => {
     const controller = new AbortController();
     const calls = [];
     const request = async (url, options) => {
         calls.push([url, options]);
-        return { ok: true, json: async () => setup, arrayBuffer: async () => buffer };
+        return { ok: true, json: async () => url === YB_ENDPOINTS.standings ? standings : setup, arrayBuffer: async () => buffer };
     };
     const race = await fetchYbRace(controller.signal, request);
+    const leader = race.competitors.find(boat => boat.standing?.rank === 1);
+    assert.equal(leader.name, 'Damien Guillou');
+    assert.equal(leader.standing.remainingNm.toFixed(1), '14538.1');
+    assert.equal(leader.standing.sailedNm.toFixed(1), '12770.9');
+    assert.equal(leader.standing.dayRunNm.toFixed(1), '156.3');
+    assert.equal(leader.standing.recentVmgKn.toFixed(1), '6.5');
+    assert.equal(race.reference_boats.some(b => b.standing), false);
+    assert.equal(race.competitors.find(b => b.tracker_id === '2').standing, undefined);
+    assert.equal(race.competitors.find(b => b.tracker_id === '1').standing.dayRunNm, undefined);
     assert.equal(race.competitors.length, 16);
     assert.deepEqual(calls.map(([url]) => url), Object.values(YB_ENDPOINTS));
     for (const [, options] of calls) assert.deepEqual(options, { signal: controller.signal, mode: 'cors', credentials: 'omit' });
@@ -66,4 +75,13 @@ test('direct acquisition uses only two credential-free CORS GETs and propagates 
     await assert.rejects(fetchYbRace(controller.signal, async (_, options) => {
         options.signal.throwIfAborted();
     }), { name: 'AbortError' });
+});
+
+test('missing leaderboard leaves GPS data usable', async () => {
+    const race = await fetchYbRace(undefined, async url => {
+        if (url === YB_ENDPOINTS.standings) throw new Error('Offline');
+        return { ok: true, json: async () => setup, arrayBuffer: async () => buffer };
+    });
+    assert.ok(race.standingsUnavailable);
+    assert.ok(race.competitors[0].latest_position);
 });

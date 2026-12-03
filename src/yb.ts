@@ -3,6 +3,7 @@ import type { Boat, Position, Race } from './race';
 export const YB_ENDPOINTS = {
     setup: 'https://cf.yb.tl/JSON/ggr2026/RaceSetup',
     history: 'https://cf.yb.tl/BIN/ggr2026/AllPositions3',
+    standings: 'https://cf.yb.tl/JSON/ggr2026/Leaderboard',
 } as const;
 
 interface Team {
@@ -96,15 +97,51 @@ export function normalizeYb(value: unknown, positions: Map<number, Position[]>):
         competitors, reference_boats: references };
 }
 
+interface LeaderboardRow {
+    id: number;
+    status: string;
+    rankR: number;
+    dtf?: number;
+    dmg?: number;
+    d24?: number;
+    vmgR?: number;
+}
+
+function applyStandings(race: Race, setup: Setup, value: unknown) {
+    const board = value as { tags?: { id: number; teams: LeaderboardRow[] }[] } | null;
+    if (!Array.isArray(board?.tags)) { race.standingsUnavailable = true; return; }
+    const boats = new Map(race.competitors.map(b => [b.tracker_id, b]));
+    const nauticalMiles = (metres?: number) => typeof metres === 'number' && Number.isFinite(metres) && metres >= 0 ? metres / 1852 : undefined;
+    for (const group of board.tags) {
+        const className = setup.tags.find(tag => tag.id === group?.id)?.name;
+        if (!className || !Array.isArray(group.teams)) continue;
+        for (const row of group.teams) {
+            const boat = boats.get(String(row?.id));
+            if (!boat || !boat.classes.includes(className) || !['RACING', 'FINISHED'].includes(boat.status) ||
+                !['RACING', 'FINISHED'].includes(row.status) || !Number.isInteger(row.rankR) || row.rankR < 1) continue;
+            if (boat.standing && className !== 'All Boats') continue;
+            boat.standing = { className, rank: row.rankR, remainingNm: nauticalMiles(row.dtf), sailedNm: nauticalMiles(row.dmg),
+                dayRunNm: nauticalMiles(row.d24), recentVmgKn: typeof row.vmgR === 'number' && Number.isFinite(row.vmgR) ? row.vmgR / 1.852 : undefined };
+        }
+    }
+    if (!race.competitors.some(boat => boat.standing)) race.standingsUnavailable = true;
+}
+
 export async function fetchYbRace(signal?: AbortSignal, request: typeof fetch = fetch): Promise<Race> {
     // Plain CORS GETs: no credentials, API keys, custom headers, proxy, or own server.
     const options: RequestInit = { signal, mode: 'cors', credentials: 'omit' };
-    const responses = await Promise.all([
-        request(YB_ENDPOINTS.setup, options), request(YB_ENDPOINTS.history, options),
+    const [setup, binary, board] = await Promise.all([
+        request(YB_ENDPOINTS.setup, options).then(res => {
+            if (!res.ok) throw new Error(`Tracker metadata returned HTTP ${res.status}.`);
+            return res.json();
+        }),
+        request(YB_ENDPOINTS.history, options).then(res => {
+            if (!res.ok) throw new Error(`Tracker history returned HTTP ${res.status}.`);
+            return res.arrayBuffer();
+        }),
+        request(YB_ENDPOINTS.standings, options).then(res => res.ok ? res.json() : null).catch(() => null),
     ]);
-    for (let i = 0; i < responses.length; i++) {
-        if (!responses[i].ok) throw new Error(`Tracker ${i === 0 ? 'metadata' : 'history'} returned HTTP ${responses[i].status}.`);
-    }
-    const [setup, binary] = await Promise.all([responses[0].json(), responses[1].arrayBuffer()]);
-    return normalizeYb(setup, decodePositions(binary));
+    const race = normalizeYb(setup, decodePositions(binary));
+    applyStandings(race, setup, board);
+    return race;
 }

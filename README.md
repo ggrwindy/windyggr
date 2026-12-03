@@ -8,19 +8,9 @@ This project was built using AI, with OpenAI Codex used for implementation, test
 
 ## Install the published plugin
 
-The [gallery review request](https://community.windy.com/post/234182) has been published as `goldsmith065`. Gallery approval is pending. Until Windy approves the listing, install the published public release directly:
+Open [Golden Globe Race 2026 in Windy](https://www.windy.com/plugin/ggr2026), or find **Golden Globe Race 2026** in the [Windy plugin gallery](https://www.windy.com/plugins) and select **Install**. Open the tracker from Windy’s menu after installation.
 
-1. Open [Windy Plugins](https://www.windy.com/plugins).
-2. Choose **Load plugin directly from URL**.
-3. Paste this URL and choose **Install untrusted plugin**:
-
-   ```text
-   https://windy-plugins.com/18061010/windy-plugin-ggr2026/0.3.5/plugin.min.js
-   ```
-
-4. Open **Golden Globe Race 2026** from Windy's menu, or use [the installed tracker link](https://www.windy.com/plugin/ggr2026).
-
-After approval, find **Golden Globe Race 2026** in [Windy’s plugin gallery](https://www.windy.com/plugins) and choose Install. Windy hosts the plugin; no local server is needed. Source and the release archive are available in [GitHub release v0.3.5](https://github.com/ggrwindy/windyggr/releases/tag/v0.3.5).
+The [v0.4.0 GitHub release](https://github.com/ggrwindy/windyggr/releases/tag/v0.4.0) includes the source and release archive. For version-specific installation, use the [Windy-hosted v0.4.0 bundle](https://windy-plugins.com/18061010/windy-plugin-ggr2026/0.4.0/plugin.min.js) in Windy’s **Load plugin directly from URL** dialog.
 
 ## Local development
 
@@ -44,7 +34,9 @@ npm test       # run the offline regression tests after building
 
 ## Controls
 
+- Expand **Fleet controls** for refresh, tracks, visibility and search. It starts collapsed and remembers your choice.
 - Star a skipper to move them to the top and emphasize their boat and track.
+- The list shows the tracker’s recent-VMG class rank and distance to finish in nautical miles. Favorites stay first, followed by ranked skippers. Open a skipper to see distance sailed, the last 24-hour run and recent velocity made good toward the finish. These standings follow tracker updates independently of the forecast slider.
 - Toggle boats individually, search, or use All/None. Fit fleet frames selected competitors, excluding reference and retired boats.
 - Choose full tracks, seven days, 24 hours, or tracks off.
 - Enable reference boats to show previous-race tracks.
@@ -52,11 +44,11 @@ npm test       # run the offline regression tests after building
 - Refresh manually or enable automatic refresh every ten minutes. It defaults to on; browser preferences are saved.
 - Collapse the tracker with **−** or close it with **×**.
 
-Weather follows Windy's forecast timeline. Boats show their latest GPS fix, usually published every four hours. Favorites, visibility and display settings stay in browser local storage.
+Solid boats mark the latest GPS fixes. When Windy’s selected forecast time is later than a racing boat’s fix, a dashed line leads to a translucent boat at its estimated position for that time. The estimate continues its last measured course and speed over ground. Stationary boats and boats with more than eight hours between fixes have no estimate. Favorites, visibility and display settings stay in browser local storage.
 
 ## Data and distribution
 
-`src/yb.ts` reads race metadata and binary position history from `https://cf.yb.tl` using credential-free HTTPS requests. The tracker controls history availability. Failed requests retain the last successful load until the page is reloaded.
+`src/yb.ts` reads race metadata, binary position history and the leaderboard from `https://cf.yb.tl` using credential-free HTTPS requests. The tracker controls history availability. If the leaderboard is unavailable, GPS tracks still load. Failed GPS requests retain the last successful load until the page is reloaded.
 
 Tests use a fixed public tracker capture in `tests/fixtures/`, including expected metadata and track checksums. They run without network access.
 
@@ -88,10 +80,6 @@ The uploader uses the actual Git commit and repository metadata. It requires a c
 
 The command prints the hosted installation URL and saves a receipt in `dist/publish-result.json`. Attach the resulting `dist/plugin.tar` to the matching GitHub release so its asset is the exact uploaded archive. Update the installation URL above for the new version. Install through Windy Plugins and confirm positions, tracks and favorites still work after a full reload with the local development server stopped.
 
-### Gallery review
+### Notify Windy about updates
 
-After the first public release is uploaded, post its hosted installation URL and source repository in [Windy’s finished plugins thread](https://community.windy.com/topic/31066/list-of-finished-windy-plugins-v42), asking staff to review and add it to the gallery. Use the Windy account `goldsmith065`. Include a short feature summary and the disclosure that it was built using AI and OpenAI Codex. New forum users’ posts may be queued for moderation before staff can review the plugin. Setting `private: false` makes a release eligible; it does not grant approval automatically.
-
-Keep the gallery screenshot current when the interface changes. Once approved, update the installation instructions above to lead with the gallery installation.
-
-See [Windy's official publishing guide](https://docs.windy-plugins.com/getting-started/publishing-plugin.html) for account setup and gallery review.
+After uploading, reply to the [existing listing discussion](https://community.windy.com/post/234182) as `goldsmith065` with the version, hosted bundle URL and GitHub release. Verify the version offered by the gallery separately from the versioned bundle. Windy manages update notifications for installed users. See [Windy’s update guide](https://docs.windy-plugins.com/getting-started/updating-plugin.html).

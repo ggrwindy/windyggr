@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setup, binary, expected as race } from './fixtures.mjs';
+import { setup, binary, standings, expected as race } from './fixtures.mjs';
 import { JSDOM } from 'jsdom';
 
 test('compiled plugin loads boats, filters tracks, refreshes safely and removes every map layer on close', async () => {
@@ -38,7 +38,13 @@ test('compiled plugin loads boats, filters tracks, refreshes safely and removes 
         }
     }
     globalThis.L = { Marker, Polyline, Popup, divIcon: options => options };
-    globalThis.W = { map: { map } };
+    const listeners = new Map();
+    const store = {
+        get: key => key === 'timestamp' ? Date.parse(sample.latest_position.timestamp) + 5 * 86400000 : undefined,
+        on: (key, fn) => listeners.set(key, fn),
+        off: (key, fn) => { if (listeners.get(key) === fn) listeners.delete(key); },
+    };
+    globalThis.W = { map: { map }, store };
     const originalFetch = globalThis.fetch;
     let fail = false;
     let fetches = 0;
@@ -53,6 +59,7 @@ test('compiled plugin loads boats, filters tracks, refreshes safely and removes 
         fetches++;
         urls.push(url);
         if (fail) throw new Error('Test server unavailable');
+        if (url.endsWith('/Leaderboard')) return { ok: true, json: async () => standings };
         if (url.includes('/JSON/')) return { ok: true, json: async () => structuredClone(setup) };
         if (url.includes('/BIN/')) return { ok: true, arrayBuffer: async () => binary.slice(0) };
         assert.fail('Unexpected data URL: ' + url);
@@ -67,17 +74,40 @@ test('compiled plugin loads boats, filters tracks, refreshes safely and removes 
         assert.equal(__pluginConfig.author, 'GGR tracker');
         app = new Plugin({ target: document.querySelector('main') });
         await settle();
-        assert.equal(fetches, 2);
+        const controls = document.querySelector('details.fleet-controls');
+        assert.equal(controls.open, false);
+        assert.ok(controls.querySelector('.search-row'));
+        assert.equal(controls.contains(document.querySelector('.boats')), false);
+        controls.querySelector('summary').click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        assert.ok(controls.open);
+        assert.equal(fetches, 3);
         assert.ok(urls.every(url => url.startsWith('https://cf.yb.tl/')));
         assert.match(document.body.textContent, /Updated/);
         assert.doesNotMatch(document.body.textContent, /YB|Data source|Custom JSON|Connect/i);
         assert.equal(document.querySelectorAll('select').length, 1);
         assert.equal(document.querySelectorAll('a, form, input[type=url]').length, 0);
+        assert.ok([...layers].some(layer => layer instanceof Marker && layer.options.opacity === 0.5),
+            'an already selected multi-day forecast draws estimates on open');
+        listeners.get('timestamp')(0);
+        await settle();
         assert.equal([...layers].filter(l => l instanceof Marker).length, entrantCount);
         assert.equal(map.fitBoundsCalls.length, 1);
         assert.deepEqual(map.fitBoundsCalls.at(-1), fleetPoints(activeFleet), 'initial fit excludes retired competitors');
         assert.ok(document.body.textContent.includes(`${entrantCount} boats on map`));
 
+        const actualMarkers = [...layers].filter(layer => layer instanceof Marker);
+        const lastFix = Date.parse(sample.latest_position.timestamp);
+        listeners.get('timestamp')(lastFix + 2 * 3600000);
+        await settle();
+        const ghosts = [...layers].filter(layer => layer instanceof Marker && layer.options.opacity === 0.5);
+        assert.ok(ghosts.length > 0);
+        assert.ok([...layers].some(layer => layer instanceof Polyline && layer.options.dashArray));
+        assert.ok(actualMarkers.every(marker => layers.has(marker)), 'slider preserves measured markers');
+        listeners.get('timestamp')(0);
+        await settle();
+        assert.ok(ghosts.every(marker => !layers.has(marker)));
+        assert.equal(fetches, 3, 'slider uses loaded positions');
         const favorite = race.competitors.find(boat => boat.tracker_id !== sample.tracker_id && boat.latest_position);
         const favoriteButton = () => [...document.querySelectorAll('.favorite-toggle')].find(button => button.getAttribute('aria-label') === `Favorite ${favorite.name}`);
         const favoriteMarker = () => [...layers].find(layer => layer instanceof Marker && layer.options.icon.html.includes(`title="${favorite.name}"`));
@@ -90,7 +120,7 @@ test('compiled plugin loads boats, filters tracks, refreshes safely and removes 
         assert.ok([...layers].some(layer => layer instanceof Polyline && layer.options.weight === 4 && layer.options.opacity === 1));
         assert.equal(map.panToCalls.length, 0, 'favoriting does not change map focus');
         click(favoriteButton()); await settle();
-        assert.equal(document.querySelector('.boat .boat-name').textContent, sample.name, 'unfavoriting restores source order');
+        assert.equal(document.querySelector('.boat .boat-name').textContent, race.competitors.find(b => b.tracker_id === '6').name, 'unfavoriting restores leaderboard order');
         assert.deepEqual(favoriteMarker().options.icon.iconSize, [28, 28]);
         assert.equal(favoriteMarker().options.zIndexOffset, 0);
         click(favoriteButton()); await settle();
@@ -115,8 +145,11 @@ test('compiled plugin loads boats, filters tracks, refreshes safely and removes 
         click(skipper.closest('.boat').querySelector('button')); await settle();
         assert.equal([...layers].filter(l => l instanceof Marker).length, totalCount);
         assert.deepEqual(map.panToCalls.at(-1), [sample.latest_position.latitude, sample.latest_position.longitude]);
-        assert.ok(document.querySelector('.details').textContent.includes(sample.latest_position.timestamp.replace('T', ' ').slice(0, 19) + ' UTC'));
+        assert.ok([...openPopups][0].html.includes(sample.latest_position.timestamp.replace('T', ' ').slice(0, 19) + ' UTC'));
 
+        assert.match([...openPopups][0].html, /#8 · All Boats/);
+        assert.doesNotMatch(document.querySelector('.ggr-panel').textContent, /#8 · All Boats/);
+        assert.match([...openPopups][0].html, /17,586.7 nm to finish/);
         assert.equal(openPopups.size, 1);
         click([...openPopups][0].getElement()); await settle();
         assert.equal(openPopups.size, 1, 'clicking inside the popup leaves it open');
@@ -150,17 +183,17 @@ test('compiled plugin loads boats, filters tracks, refreshes safely and removes 
 
         for (let minute = 0; minute < 10; minute++) tick();
         await settle();
-        assert.equal(fetches, 4, 'automatic refresh runs every ten minutes');
+        assert.equal(fetches, 6, 'automatic refresh runs every ten minutes');
         const auto = document.querySelector('.auto input');
         auto.checked = false; change(auto); await settle();
         for (let minute = 0; minute < 10; minute++) tick();
         await settle();
-        assert.equal(fetches, 4, 'automatic refresh can be disabled');
+        assert.equal(fetches, 6, 'automatic refresh can be disabled');
 
         fail = true;
         click([...document.querySelectorAll('button')].find(button => button.textContent === 'Refresh'));
         await settle();
-        assert.equal(fetches, 6);
+        assert.equal(fetches, 9);
         assert.match(document.querySelector('[role="alert"]').textContent, /Showing the last successful load/);
         assert.equal([...layers].filter(l => l instanceof Marker).length, totalCount);
         assert.ok(localStorage.getItem('ggr2026-tracker-v1'));
@@ -174,12 +207,14 @@ test('compiled plugin loads boats, filters tracks, refreshes safely and removes 
         assert.equal(openPopups.size, 0);
         assert.equal(document.querySelector('main').children.length, 0);
         assert.equal(timerCleared, true);
+        assert.equal(listeners.size, 0);
         fail = false;
         app = new Plugin({ target: document.querySelector('main') });
         await settle();
         assert.equal(document.querySelector('.boat .boat-name').textContent, favorite.name, 'favorites survive reopening');
         assert.equal(favoriteButton().getAttribute('aria-pressed'), 'true');
         assert.deepEqual(favoriteMarker().options.icon.iconSize, [38, 38]);
+        assert.equal(document.querySelector('.fleet-controls').open, true, 'expanded state survives reopening');
         app.$destroy(); app = null;
         assert.equal(layers.size, 0);
     } finally {
