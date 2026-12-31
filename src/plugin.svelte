@@ -51,7 +51,7 @@
     import { map } from '@windy/map';
     import { onMount, onDestroy } from 'svelte';
     import { fetchYbRace } from './yb';
-    import { validateRace, colorFor, ageLabel, utcLabel, escapeHtml, navigation, projectedFix, splitTrack, standingLines } from './race';
+    import { validateRace, colorFor, ageLabel, utcLabel, escapeHtml, navigation, projectedFix, splitTrack, standingLines, fleetBounds, longitudeNear } from './race';
     import type { Boat, Race } from './race';
 
     const storageKey = 'ggr2026-tracker-v1';
@@ -74,6 +74,7 @@
     let request: AbortController | null = null;
     let interval: ReturnType<typeof setInterval>;
     let layers: L.Layer[] = [];
+    let worldOffsets = [0];
     let forecastTime = NaN;
     let projectionLayers: L.Layer[] = [];
     let projectionCount = 0;
@@ -90,8 +91,8 @@
             || Number(b.standing?.className === 'All Boats') - Number(a.standing?.className === 'All Boats')
             || (a.standing?.className || '').localeCompare(b.standing?.className || '')
             || (a.standing?.rank || 0) - (b.standing?.rank || 0));
-    $: if (ready) draw(visibleBoats, trackWindow, selectedId, favorites);
-    $: if (ready) projectionCount = drawProjections(visibleBoats, race, forecastTime, favorites);
+    $: if (ready) draw(visibleBoats, trackWindow, selectedId, favorites, worldOffsets);
+    $: if (ready) projectionCount = drawProjections(visibleBoats, race, forecastTime, favorites, worldOffsets);
     $: if (ready) savePreferences(enabled, trackWindow, showReferences, autoRefresh, favorites, controlsOpen);
 
     function savePreferences(boats: Record<string, boolean>, tracks: string, references: boolean, auto: boolean, starred: Record<string, boolean>, open: boolean) {
@@ -110,12 +111,31 @@
     }
 
     function clearLayers() {
-        clearPopup();
         for (const layer of layers) map.removeLayer(layer);
         layers = [];
     }
 
-    function draw(boats: Boat[], windowHours: string, focusId: string, starred: Record<string, boolean>) {
+    function updateWorlds() {
+        const bounds = map.getBounds();
+        const west = bounds.getWest();
+        const east = bounds.getEast();
+        // Include a margin so markers are drawn before their centers enter the viewport.
+        const margin = (east - west) * 0.05;
+        const first = Math.floor((west - margin + 180) / 360);
+        const last = Math.floor((east + margin + 180) / 360);
+        if (first * 360 === worldOffsets[0] && last * 360 === worldOffsets.at(-1)) return;
+        worldOffsets = Array.from({ length: last - first + 1 }, (_, i) => (first + i) * 360);
+        if (popup?.isOpen()) {
+            const position = popup.getLatLng();
+            if (position) popup.setLatLng([position.lat, longitudeNear(position.lng, map.getCenter().lng)]);
+        }
+    }
+
+    function shifted(segment: [number, number][], offset: number): [number, number][] {
+        return offset ? segment.map(([lat, lon]) => [lat, lon + offset]) : segment;
+    }
+
+    function draw(boats: Boat[], windowHours: string, focusId: string, starred: Record<string, boolean>, offsets: number[]) {
         clearLayers();
         // Draw favorites last so their paths sit above the other fleet paths.
         const drawOrder = [...boats].sort((a, b) => Number(starred[a.tracker_id] === true) - Number(starred[b.tracker_id] === true));
@@ -126,16 +146,20 @@
             if (windowHours !== 'none') {
                 const cutoff = windowHours === 'all' ? -Infinity : Date.parse(position.timestamp) - Number(windowHours) * 3600000;
                 for (const segment of splitTrack(boat.track.filter(point => Date.parse(point.timestamp) >= cutoff))) {
-                    const line = new L.Polyline(segment, { color, weight: (favorite ? 4 : 2) + (boat.tracker_id === focusId ? 2 : 0), opacity: favorite ? 1 : 0.8 }).addTo(map);
-                    layers.push(line);
+                    for (const offset of offsets) {
+                        const line = new L.Polyline(shifted(segment, offset), { color, weight: (favorite ? 4 : 2) + (boat.tracker_id === focusId ? 2 : 0), opacity: favorite ? 1 : 0.8 }).addTo(map);
+                        layers.push(line);
+                    }
                 }
             }
             const nav = navigation(boat);
             const name = escapeHtml(boat.name);
             const icon = boatIcon(name, color, favorite, nav?.bearing || 0);
-            const marker = new L.Marker([position.latitude, position.longitude], { icon, zIndexOffset: favorite ? 10000 : 0 }).addTo(map);
-            marker.on('click', () => focusBoat(boat));
-            layers.push(marker);
+            for (const offset of offsets) {
+                const marker = new L.Marker([position.latitude, position.longitude + offset], { icon, zIndexOffset: favorite ? 10000 : 0 }).addTo(map);
+                marker.on('click', () => focusBoat(boat));
+                layers.push(marker);
+            }
         }
     }
 
@@ -150,7 +174,7 @@
         projectionLayers = [];
     }
 
-    function drawProjections(boats: Boat[], data: Race | null, time: number, starred: Record<string, boolean>) {
+    function drawProjections(boats: Boat[], data: Race | null, time: number, starred: Record<string, boolean>, offsets: number[]) {
         clearProjections();
         let count = 0;
         for (const boat of boats) {
@@ -160,16 +184,19 @@
             if (!estimate || !motion) continue;
             const color = colorFor(boat);
             const favorite = starred[boat.tracker_id] === true;
-            for (const points of splitTrack([boat.latest_position, estimate])) {
-                projectionLayers.push(new L.Polyline(points, {
-                    color, dashArray: '5 6', weight: favorite ? 4 : 2, opacity: 0.8, interactive: false,
-                }).addTo(map));
-            }
+            const segments = splitTrack([boat.latest_position, estimate]);
             const label = boat.name + ' · estimated ' + utcLabel(estimate.timestamp);
             const icon = boatIcon(escapeHtml(label), color, favorite, motion.bearing);
-            projectionLayers.push(new L.Marker([estimate.latitude, estimate.longitude], {
-                icon, title: label, alt: label, opacity: 0.5, zIndexOffset: -10000, interactive: false, keyboard: false,
-            }).addTo(map));
+            for (const offset of offsets) {
+                for (const points of segments) {
+                    projectionLayers.push(new L.Polyline(shifted(points, offset), {
+                        color, dashArray: '5 6', weight: favorite ? 4 : 2, opacity: 0.8, interactive: false,
+                    }).addTo(map));
+                }
+                projectionLayers.push(new L.Marker([estimate.latitude, estimate.longitude + offset], {
+                    icon, title: label, alt: label, opacity: 0.5, zIndexOffset: -10000, interactive: false, keyboard: false,
+                }).addTo(map));
+            }
             count++;
         }
         return count;
@@ -192,9 +219,10 @@
     }
 
     function fitFleet() {
-        const points: [number, number][] = (race?.competitors || [])
+        const positions = (race?.competitors || [])
             .filter(boat => enabled[boat.tracker_id] !== false && boat.status !== 'RETIRED' && boat.latest_position)
-            .map(boat => [boat.latest_position!.latitude, boat.latest_position!.longitude]);
+            .map(boat => boat.latest_position!);
+        const points = fleetBounds(positions, map.getCenter().lng);
         if (points.length) map.fitBounds(points, { padding: [55, 55], maxZoom: 7 });
     }
 
@@ -203,7 +231,7 @@
         enabled = { ...enabled, [boat.tracker_id]: true };
         selectedId = boat.tracker_id;
         const p = boat.latest_position;
-        map.panTo([p.latitude, p.longitude]);
+        map.panTo([p.latitude, longitudeNear(p.longitude, map.getCenter().lng)]);
         // Wait for Svelte's redraw before opening a popup, so cleanup cannot remove it.
         queueMicrotask(() => {
             if (!active) return;
@@ -211,7 +239,7 @@
             const html = `<div style="min-width:210px;line-height:1.6"><strong>${escapeHtml(boat.name)}</strong><br>${escapeHtml(boat.boat_name || 'Historical reference')}<br>${utcLabel(p.timestamp)}<br>${p.latitude.toFixed(5)}°, ${p.longitude.toFixed(5)}°${nav ? `<br>Average ${nav.speed.toFixed(1)} kn · course ${Math.round(nav.bearing)}° over ${nav.hours.toFixed(1)}h` : ''}</div>`;
             clearPopup();
             const stats = boat.standing ? standingLines(boat.standing).map(escapeHtml).join('<br>') : '';
-            popup = new L.Popup({ closeOnClick: true }).setLatLng([p.latitude, p.longitude])
+            popup = new L.Popup({ closeOnClick: true }).setLatLng([p.latitude, longitudeNear(p.longitude, map.getCenter().lng)])
                 .setContent(stats ? html + '<div style="margin-top:6px">' + stats + '</div>' : html).openOn(map);
         });
     }
@@ -224,6 +252,7 @@
         try {
             const result = validateRace(await fetchYbRace(request.signal));
             if (!active) return;
+            clearPopup();
             race = result;
             now = Date.now();
             if (firstFit) { firstFit = false; queueMicrotask(fitFleet); }
@@ -238,6 +267,9 @@
 
     onMount(() => {
         active = true;
+        updateWorlds();
+        map.on('move', updateWorlds);
+        map.on('resize', updateWorlds);
         forecastTime = store.get('timestamp');
         store.on('timestamp', updateForecastTime);
         // Capture before Windy's weather picker or map controls consume the click.
@@ -259,7 +291,19 @@
         interval = setInterval(() => { now = Date.now(); if (++ticks % 10 === 0 && autoRefresh) void refresh(); }, 60000);
     });
 
-    onDestroy(() => { store.off('timestamp', updateForecastTime); clearProjections(); active = false; ready = false; document.removeEventListener('click', dismissPopupOutside, true); clearInterval(interval); request?.abort(); clearLayers(); });
+    onDestroy(() => {
+        active = false;
+        ready = false;
+        store.off('timestamp', updateForecastTime);
+        map.off('move', updateWorlds);
+        map.off('resize', updateWorlds);
+        document.removeEventListener('click', dismissPopupOutside, true);
+        clearInterval(interval);
+        request?.abort();
+        clearPopup();
+        clearProjections();
+        clearLayers();
+    });
 </script>
 
 <style>

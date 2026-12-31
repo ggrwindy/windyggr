@@ -108,7 +108,7 @@ export function navigation(boat: Boat): { bearing: number; speed: number; hours:
     return { bearing, speed: distanceNM / hours, hours };
 }
 
-/** Continue the last measured leg for up to one reporting interval. */
+/** Continue the last measured leg to the selected forecast time. */
 export function projectedFix(boat: Boat, time: number, motion: ReturnType<typeof navigation>): Position | null {
     const fix = boat.latest_position;
     if (!fix || boat.status !== 'RACING' || !motion || motion.speed <= 0 || motion.hours > 8) return null;
@@ -131,6 +131,29 @@ export function projectedFix(boat: Boat, time: number, motion: ReturnType<typeof
         longitude: ((longitude + 180) % 360 + 360) % 360 - 180 };
 }
 
+export function longitudeNear(longitude: number, center: number): number {
+    return longitude + 360 * Math.round((center - longitude) / 360);
+}
+
+/** Cut the longitude circle in the largest empty gap, then use the closest world copy. */
+export function fleetBounds(positions: Position[], center: number): [number, number][] {
+    if (!positions.length) return [];
+    const sorted = positions.map(p => p.longitude).sort((a, b) => a - b);
+    let west = sorted[0];
+    let east = sorted[sorted.length - 1];
+    let largestGap = west + 360 - east;
+    for (let i = 1; i < sorted.length; i++) {
+        const gap = sorted[i] - sorted[i - 1];
+        if (gap > largestGap) {
+            largestGap = gap;
+            west = sorted[i];
+            east = sorted[i - 1] + 360;
+        }
+    }
+    const offset = 360 * Math.round((center - (west + east) / 2) / 360);
+    return positions.map(p => [p.latitude, p.longitude + (p.longitude < west ? 360 : 0) + offset]);
+}
+
 export function splitTrack(points: Position[]): [number, number][][] {
     if (!points.length) return [];
     const segments: [number, number][][] = [[[points[0].latitude, points[0].longitude]]];
@@ -142,7 +165,8 @@ export function splitTrack(points: Position[]): [number, number][][] {
         if (Math.abs(difference) > 180) {
             const adjusted = end[1] - (difference > 180 ? 360 : -360);
             const boundary = difference > 180 ? -180 : 180;
-            const latitude = start[0] + (boundary - start[1]) / (adjusted - start[1]) * (end[0] - start[0]);
+            const fraction = adjusted === start[1] ? 1 : (boundary - start[1]) / (adjusted - start[1]);
+            const latitude = start[0] + fraction * (end[0] - start[0]);
             segment.push([latitude, boundary]);
             segments.push([[latitude, -boundary], end]);
         } else segment.push(end);

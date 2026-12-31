@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { raceFixture } from './fixtures.mjs';
-import { validateRace, splitTrack, projectedFix, navigation, ageLabel, escapeHtml, colorFor } from '../src/race.ts';
+import { validateRace, splitTrack, projectedFix, navigation, ageLabel, escapeHtml, colorFor, fleetBounds } from '../src/race.ts';
 
 test('validates real tracker data and rejects broken data', () => {
     const race = raceFixture();
@@ -18,6 +18,11 @@ test('tracks cross the dateline without spanning the world', () => {
         { latitude: 2, longitude: -179, timestamp: '2026-10-21T04:00:00Z' },
     ];
     assert.deepEqual(splitTrack(points), [[[0, 179], [1, 180]], [[1, -180], [2, -179]]]);
+    assert.deepEqual(fleetBounds(points, 175), [[0, 179], [2, 181]]);
+    assert.deepEqual(fleetBounds(points, -175), [[0, -181], [2, -179]]);
+    assert.deepEqual(fleetBounds(points, 540), [[0, 539], [2, 541]]);
+    const seam = splitTrack([{ latitude: 0, longitude: 180 }, { latitude: 1, longitude: -180 }]);
+    assert.ok(seam.flat(2).every(Number.isFinite));
 });
 
 test('navigation uses elapsed GPS time and handles duplicate timestamps', () => {

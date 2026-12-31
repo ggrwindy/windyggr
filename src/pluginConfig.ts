@@ -2,7 +2,7 @@ import type { ExternalPluginConfig } from '@windy/interfaces';
 
 const config: ExternalPluginConfig = {
     name: 'windy-plugin-ggr2026',
-    version: '0.4.0',
+    version: '0.4.1',
     icon: '⛵',
     title: 'Golden Globe Race 2026',
     description: 'Competitor positions and historical tracks over Windy weather maps.',

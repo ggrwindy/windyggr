@@ -10,7 +10,7 @@ This project was built using AI, with OpenAI Codex used for implementation, test
 
 Open [Golden Globe Race 2026 in Windy](https://www.windy.com/plugin/ggr2026), or find **Golden Globe Race 2026** in the [Windy plugin gallery](https://www.windy.com/plugins) and select **Install**. Open the tracker from Windy’s menu after installation.
 
-The [v0.4.0 GitHub release](https://github.com/ggrwindy/windyggr/releases/tag/v0.4.0) includes the source and release archive. For version-specific installation, use the [Windy-hosted v0.4.0 bundle](https://windy-plugins.com/18061010/windy-plugin-ggr2026/0.4.0/plugin.min.js) in Windy’s **Load plugin directly from URL** dialog.
+The [v0.4.1 GitHub release](https://github.com/ggrwindy/windyggr/releases/tag/v0.4.1) includes the source and release archive. For version-specific installation, use the [Windy-hosted v0.4.1 bundle](https://windy-plugins.com/18061010/windy-plugin-ggr2026/0.4.1/plugin.min.js) in Windy’s **Load plugin directly from URL** dialog.
 
 ## Local development
 

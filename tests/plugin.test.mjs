@@ -14,7 +14,13 @@ test('compiled plugin loads boats, filters tracks, refreshes safely and removes 
     const originals = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
     for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
     const layers = new Set();
+    const mapEvents = new Map();
+    let center = 0;
     const map = { fitBoundsCalls: [], panToCalls: [], removeLayer(layer) { layers.delete(layer); },
+        getCenter: () => ({ lng: center }),
+        getBounds: () => ({ getWest: () => center - 40, getEast: () => center + 40 }),
+        on: (key, fn) => mapEvents.set(key, fn),
+        off: (key, fn) => { if (mapEvents.get(key) === fn) mapEvents.delete(key); },
         fitBounds(points) { this.fitBoundsCalls.push(points); }, panTo(point) { this.panToCalls.push(point); } };
     class Layer {
         constructor(points, options) { this.points = points; this.options = options; }
@@ -27,7 +33,9 @@ test('compiled plugin loads boats, filters tracks, refreshes safely and removes 
     class Popup {
         open = false;
         element = document.createElement('div');
-        setLatLng() { return this; } setContent(html) { this.html = html; return this; }
+        setLatLng([lat, lng]) { this.position = { lat, lng }; return this; }
+        getLatLng() { return this.position; }
+        setContent(html) { this.html = html; return this; }
         openOn() { this.open = true; openPopups.add(this); document.body.append(this.element); return this; }
         getElement() { return this.element; }
         isOpen() { return this.open; }
@@ -89,6 +97,22 @@ test('compiled plugin loads boats, filters tracks, refreshes safely and removes 
         assert.equal(document.querySelectorAll('a, form, input[type=url]').length, 0);
         assert.ok([...layers].some(layer => layer instanceof Marker && layer.options.opacity === 0.5),
             'an already selected multi-day forecast draws estimates on open');
+        const originalLayers = [...layers];
+        for (center of [179, -179]) {
+            mapEvents.get('move')();
+            await settle();
+            const offset = Math.sign(center) * 360;
+            assert.equal(layers.size, originalLayers.length * 2);
+            for (const layer of originalLayers) {
+                const shifted = layer instanceof Marker ? layer.points[1] + offset : layer.points[0][1] + offset;
+                assert.ok([...layers].some(copy => copy.constructor === layer.constructor &&
+                    (copy instanceof Marker ? copy.points[1] : copy.points[0][1]) === shifted));
+            }
+        }
+        center = 0;
+        mapEvents.get('move')();
+        await settle();
+        assert.equal(layers.size, originalLayers.length);
         listeners.get('timestamp')(0);
         await settle();
         assert.equal([...layers].filter(l => l instanceof Marker).length, entrantCount);
@@ -208,6 +232,7 @@ test('compiled plugin loads boats, filters tracks, refreshes safely and removes 
         assert.equal(document.querySelector('main').children.length, 0);
         assert.equal(timerCleared, true);
         assert.equal(listeners.size, 0);
+        assert.equal(mapEvents.size, 0);
         fail = false;
         app = new Plugin({ target: document.querySelector('main') });
         await settle();
